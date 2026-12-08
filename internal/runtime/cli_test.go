@@ -309,17 +309,8 @@ flows:
 		if err := json.Unmarshal([]byte(line), &payload); err != nil {
 			t.Fatalf("decode raw jsonl event %q: %v", line, err)
 		}
-		snapshot, ok := payload["snapshot"].(map[string]any)
-		if !ok {
-			t.Fatalf("event %d snapshot = %#v, want object", index, payload["snapshot"])
-		}
-		if event.Kind == progress.EventStepStarted || event.Kind == progress.EventStepFinished || event.Kind == progress.EventRunFinished {
-			if _, exists := snapshot["active"]; exists {
-				t.Fatalf("event %d (%s) snapshot.active = %#v, want omitted", index, event.Kind, snapshot["active"])
-			}
-			if _, exists := snapshot["steps"]; exists {
-				t.Fatalf("event %d (%s) snapshot.steps = %#v, want omitted", index, event.Kind, snapshot["steps"])
-			}
+		if _, ok := payload["snapshot"]; ok {
+			t.Fatalf("event %d includes a snapshot", index)
 		}
 	}
 

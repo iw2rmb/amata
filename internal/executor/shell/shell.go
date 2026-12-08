@@ -1,8 +1,8 @@
 package shell
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -48,14 +48,17 @@ func (e *Executor) Execute(ctx context.Context, stepCtx executor.StepContext) st
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 	cmd.Dir = cwd
 
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
+	capture, err := executor.OpenStreamCapture(stepDir, stepCtx.Stdout, stepCtx.Stderr)
+	if err != nil {
+		return executor.Failed("artifact_capture_failed", fmt.Sprintf("step %d: create output artifacts: %v", stepCtx.StepIndex, err))
+	}
+	cmd.Stdout = capture.StdoutWriter()
+	cmd.Stderr = capture.StderrWriter()
 	runErr := cmd.Run()
-
-	artifacts, artifactErr := captureArtifacts(stepDir, stdout.Bytes(), stderr.Bytes(), files)
+	closeErr := capture.Close()
+	filesByName, fileErr := captureNamedFiles(stepDir, files)
+	artifacts := state.Artifacts{Stdout: capture.StdoutPath(), Stderr: capture.StderrPath(), Files: filesByName}
+	artifactErr := errors.Join(closeErr, fileErr)
 	result := executor.Succeeded(map[string]any{
 		"exitCode": exitCode(cmd.ProcessState),
 	})
@@ -108,34 +111,6 @@ func resolveCommand(stepCtx executor.StepContext, value any) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("command must be a string or string array")
 	}
-}
-
-func captureArtifacts(
-	stepDir string,
-	stdout []byte,
-	stderr []byte,
-	files []namedFile,
-) (state.Artifacts, error) {
-	artifacts := executor.EmptyArtifacts()
-	stdoutPath := filepath.Join(stepDir, "stdout.txt")
-	if err := os.WriteFile(stdoutPath, stdout, 0o644); err != nil {
-		return artifacts, err
-	}
-	artifacts.Stdout = stdoutPath
-
-	stderrPath := filepath.Join(stepDir, "stderr.txt")
-	if err := os.WriteFile(stderrPath, stderr, 0o644); err != nil {
-		return artifacts, err
-	}
-	artifacts.Stderr = stderrPath
-
-	capturedFiles, err := captureNamedFiles(stepDir, files)
-	artifacts.Files = capturedFiles
-	if err != nil {
-		return artifacts, err
-	}
-
-	return artifacts, nil
 }
 
 func resolveNamedFiles(stepCtx executor.StepContext) ([]namedFile, error) {

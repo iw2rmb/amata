@@ -89,7 +89,7 @@ func (e *Executor) Execute(ctx context.Context, stepCtx executor.StepContext) st
 		return executor.Failed("artifact_capture_failed", fmt.Sprintf("step %d: initialize prompt artifact: %v", stepCtx.StepIndex, err))
 	}
 
-	capture, captureOpenErr := OpenStreamCapture(stepDir)
+	capture, captureOpenErr := executor.OpenStreamCapture(stepDir, stepCtx.Stdout, stepCtx.Stderr)
 	if captureOpenErr != nil {
 		return executor.Failed("artifact_capture_failed", fmt.Sprintf("step %d: open stream capture: %v", stepCtx.StepIndex, captureOpenErr))
 	}

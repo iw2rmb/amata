@@ -3,10 +3,12 @@ package nessy
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/iw2rmb/amata/internal/executor/agent"
@@ -22,12 +24,14 @@ func TestProviderInvokesNessyAndCapturesOutput(t *testing.T) {
 		output     string
 		runErr     error
 		wantCode   string
+		wantError  string
 	}{
 		{name: "configured default model", output: "done\n"},
 		{name: "continued session", session: "previous-session", output: "done\n"},
 		{name: "explicit model", model: "test-model", output: "done\n"},
 		{name: "structured JSON", structured: true, output: "{\"approved\":true}\n"},
 		{name: "invalid structured output", structured: true, output: "not JSON", wantCode: "invalid_provider_output"},
+		{name: "provider failure includes terminal diagnostic", output: `{"type":"result","subtype":"error_during_execution","error":{"message":"provider refused request"}}`, runErr: errors.New("exit status 1"), wantCode: "agent_failed", wantError: "provider refused request"},
 		{name: "process failure preserves output", output: "partial\n", runErr: errors.New("exit status 1"), wantCode: "agent_failed"},
 	}
 	for _, tt := range tests {
@@ -46,11 +50,19 @@ func TestProviderInvokesNessyAndCapturesOutput(t *testing.T) {
 				request.Structured = &agent.StructuredOutput{JSON: `{"type":"object","properties":{"approved":{"type":"boolean"}}}`}
 				wantPrompt = agent.StructuredPrompt(wantPrompt, request.Structured.JSON)
 			}
-			wantArgs := []string{"--auth-type", "openai", "--chat-recording", "true", "--approval-mode", "auto-edit", "--allowed-tools", "run_shell_command"}
+			wantArgs := []string{"--auth-type", "openai", "--chat-recording", "true", "--approval-mode", "auto-edit", "--allowed-tools", "run_shell_command", "--output-format", "stream-json"}
 			if tt.model != "" {
 				wantArgs = append(wantArgs, "--model", tt.model)
 			}
 
+			wire := tt.output
+			if tt.runErr == nil {
+				result, err := json.Marshal(map[string]string{"type": "result", "subtype": "success", "result": tt.output})
+				if err != nil {
+					t.Fatal(err)
+				}
+				wire = "{\"type\":\"assistant\",\"message\":{}}\n" + string(result) + "\n \n"
+			}
 			called := false
 			p := provider{run: func(_ context.Context, args []string, dir string, env []string, stdin []byte, out, errOut io.Writer) error {
 				called = true
@@ -68,7 +80,9 @@ func TestProviderInvokesNessyAndCapturesOutput(t *testing.T) {
 				if !reflect.DeepEqual(args, wantArgs) || dir != request.CWD || !slices.Contains(env, "NESSY_TEST=value") {
 					t.Fatalf("invocation: args=%q dir=%q env override present=%t", args, dir, slices.Contains(env, "NESSY_TEST=value"))
 				}
-				_, _ = io.WriteString(out, tt.output)
+				for chunk := 0; chunk < len(wire); chunk += 7 {
+					_, _ = io.WriteString(out, wire[chunk:min(chunk+7, len(wire))])
+				}
 				_, _ = io.WriteString(errOut, "diagnostic\n")
 				return tt.runErr
 			}}
@@ -79,7 +93,10 @@ func TestProviderInvokesNessyAndCapturesOutput(t *testing.T) {
 			if (err == nil) != (tt.wantCode == "") || (err != nil && err.Code != tt.wantCode) {
 				t.Fatalf("error = %#v, want code %q", err, tt.wantCode)
 			}
-			if string(response.Transcript) != tt.output || stdout.String() != tt.output || stderr.String() != "diagnostic\n" {
+			if tt.wantError != "" && (err == nil || !strings.Contains(err.Message, tt.wantError)) {
+				t.Fatalf("error = %#v, want diagnostic %q", err, tt.wantError)
+			}
+			if string(response.Transcript) != tt.output || stdout.String() != wire || stderr.String() != "diagnostic\n" {
 				t.Fatalf("output was not captured: response=%#v stdout=%q stderr=%q", response, stdout.String(), stderr.String())
 			}
 			if response.Metadata["continuation_session_id"] == "" {
@@ -106,5 +123,17 @@ func TestProviderRejectsReasoningBeforeInvocation(t *testing.T) {
 	_, err := p.Execute(context.Background(), agent.Request{Prompt: "task", Reasoning: "high"})
 	if err == nil || err.Code != "unsupported_option" {
 		t.Fatalf("error = %#v, want unsupported_option", err)
+	}
+}
+
+func TestFinalResponseRequiresTerminalSuccess(t *testing.T) {
+	for _, tail := range []string{
+		`{"type":"assistant","message":{"content":[]}}`,
+		`{"type":"result","subtype":"error_during_execution","error":{"message":"provider failed"}}`,
+		`{"type":"result","subtype":"success"}`,
+	} {
+		if _, err := finalResponse([]byte("{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"earlier\"}\n" + tail)); err == nil {
+			t.Fatalf("accepted nonterminal result before %s", tail)
+		}
 	}
 }

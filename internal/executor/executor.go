@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"io"
 	"path/filepath"
 
 	exprruntime "github.com/iw2rmb/amata/internal/expr"
@@ -17,6 +18,7 @@ type Executor interface {
 type Factory func() Executor
 
 type StepContext struct {
+	Stdout, Stderr        io.Writer
 	RunID                 string
 	RunDir                string
 	FrameID               string

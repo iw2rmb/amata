@@ -31,7 +31,7 @@ if not prompt:
     sys.exit(1)
 with open(os.environ['NESSY_INVOCATION_LOG'], 'w') as f:
     json.dump({'args': sys.argv[1:], 'cwd': os.getcwd(), 'env': os.environ['NESSY_TEST'], 'stdin': prompt}, f)
-sys.stdout.write('nessy completed\n')
+sys.stdout.write('{"type":"result","subtype":"success","result":"nessy completed\\n"}\n')
 sys.stderr.write('nessy diagnostic\n')
 `)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -83,10 +83,10 @@ flows:
 	if err := json.Unmarshal(data, &invocation); err != nil {
 		t.Fatal(err)
 	}
-	if len(invocation.Args) != 10 || invocation.Args[7] == "" {
+	if len(invocation.Args) != 12 || invocation.Args[7] == "" {
 		t.Fatalf("session args = %q", invocation.Args)
 	}
-	wantArgs := []string{"--auth-type", "openai", "--chat-recording", "true", "--approval-mode", "auto-edit", "--session-id", invocation.Args[7], "--allowed-tools", "run_shell_command"}
+	wantArgs := []string{"--auth-type", "openai", "--chat-recording", "true", "--approval-mode", "auto-edit", "--session-id", invocation.Args[7], "--allowed-tools", "run_shell_command", "--output-format", "stream-json"}
 	if !reflect.DeepEqual(invocation.Args, wantArgs) || invocation.Env != "from-defaults" || invocation.Stdin != "--fix the 'feature'" {
 		t.Fatalf("invocation = %#v", invocation)
 	}
@@ -103,7 +103,7 @@ flows:
 	stepDir := filepath.Dir(snapshot.Steps[0].Artifacts.Files["prompt"])
 	for name, want := range map[string]string{
 		"prompt.md":      "--fix the 'feature'",
-		"stdout.txt":     "nessy completed\n",
+		"stdout.txt":     `{"type":"result","subtype":"success","result":"nessy completed\n"}` + "\n",
 		"stderr.txt":     "nessy diagnostic\n",
 		"transcript.txt": "nessy completed\n",
 	} {

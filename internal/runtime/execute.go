@@ -144,8 +144,10 @@ attemptLoop:
 			ContinuationPrompt:    retryContext.ContinuationPrompt,
 		}
 
+		closeOutput := progress.BindStepOutput(r.progressSink, &stepCtx)
 		if policy == nil {
 			result = executeStepAttempt(ctx, stepExecutor, stepCtx, step)
+			closeOutput()
 			finalized := r.finalizeStepResult(config, responses, snapshot.StepByRef, previous, bindings, step, result)
 			if retry, nextRetryContext, aborted := r.maybeRetryCodexProviderFailure(ctx, stepIndex, step, finalized, providerRetryPolicy, &providerRetryCount, retryContext); aborted.Status != "" {
 				return stepAction{}, aborted, nil
@@ -175,6 +177,7 @@ attemptLoop:
 		for {
 			select {
 			case result = <-done:
+				closeOutput()
 				timer.Stop()
 				probeTicker.Stop()
 				cancel()
@@ -209,7 +212,9 @@ attemptLoop:
 
 				cancel()
 				probeTicker.Stop()
-				if _, ok := waitForAttemptResult(done, stallCancellationGraceWait); !ok {
+				_, stopped := waitForAttemptResult(done, stallCancellationGraceWait)
+				closeOutput()
+				if !stopped {
 					return stepAction{}, finalizeStatus(state.StepResult{
 						Index:  stepIndex,
 						ID:     step.ID,
@@ -260,6 +265,7 @@ attemptLoop:
 				probeTicker.Stop()
 				cancel()
 				result, ok := waitForAttemptResult(done, stallCancellationGraceWait)
+				closeOutput()
 				if !ok {
 					errCode := "canceled"
 					errMessage := fmt.Sprintf("step %d canceled but did not stop within %s", stepIndex, stallCancellationGraceWait)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os/exec"
@@ -53,15 +54,15 @@ func (p provider) Execute(ctx context.Context, request agent.Request) (agent.Res
 		sessionID = fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 		args = append(args, "--session-id", sessionID)
 	}
-	args = append(args, "--allowed-tools", "run_shell_command")
+	args = append(args, "--allowed-tools", "run_shell_command", "--output-format", "stream-json")
 	if request.Model != "" {
 		args = append(args, "--model", request.Model)
 	}
 
-	var transcriptBuf bytes.Buffer
-	stdoutWriter := io.Writer(&transcriptBuf)
+	var terminal terminalLine
+	stdoutWriter := io.Writer(&terminal)
 	if request.StdoutWriter != nil {
-		stdoutWriter = io.MultiWriter(&transcriptBuf, request.StdoutWriter)
+		stdoutWriter = io.MultiWriter(&terminal, request.StdoutWriter)
 	}
 
 	// Nessy ignores positional text after "--". Stdin also keeps leading
@@ -70,7 +71,7 @@ func (p provider) Execute(ctx context.Context, request agent.Request) (agent.Res
 
 	response := agent.Response{
 		Prompt:     prompt,
-		Transcript: transcriptBuf.Bytes(),
+		Transcript: terminal.bytes(),
 		Metadata: map[string]any{
 			"command":                 executor.CommandWithBinary("nessy", args),
 			"continuation_session_id": sessionID,
@@ -80,15 +81,20 @@ func (p provider) Execute(ctx context.Context, request agent.Request) (agent.Res
 		response.Metadata["structuredOutputMode"] = structuredOutputMode
 	}
 
+	final, err := finalResponse(response.Transcript)
 	if runErr != nil {
-		return response, &agent.Error{
-			Code:    "agent_failed",
-			Message: fmt.Sprintf("nessy failed: %v", runErr),
+		message := fmt.Sprintf("nessy failed: %v", runErr)
+		if err != nil && len(response.Transcript) > 0 {
+			message += ": " + err.Error()
 		}
+		return response, &agent.Error{Code: "agent_failed", Message: message}
 	}
-
+	if err != nil {
+		return response, &agent.Error{Code: "invalid_provider_output", Message: err.Error()}
+	}
+	response.Transcript = []byte(final)
 	if request.Structured != nil {
-		value, err := agent.ParseStructuredOutput(transcriptBuf.Bytes())
+		value, err := agent.ParseStructuredOutput(response.Transcript)
 		if err != nil {
 			return response, &agent.Error{
 				Code:    "invalid_provider_output",
@@ -100,6 +106,62 @@ func (p provider) Execute(ctx context.Context, request agent.Request) (agent.Res
 	}
 
 	return response, nil
+}
+
+// Keep the last nonempty record across arbitrary writes and trailing blank lines.
+// The stdout artifact already retains the entire native event stream.
+type terminalLine struct {
+	pending []byte
+	last    []byte
+}
+
+func (t *terminalLine) Write(p []byte) (int, error) {
+	n := len(p)
+	for len(p) > 0 {
+		end := bytes.IndexByte(p, '\n')
+		if end < 0 {
+			t.pending = append(t.pending, p...)
+			break
+		}
+		t.pending = append(t.pending, p[:end+1]...)
+		if len(bytes.TrimSpace(t.pending)) > 0 {
+			t.last = t.pending
+			t.pending = nil
+		} else {
+			t.pending = t.pending[:0]
+		}
+		p = p[end+1:]
+	}
+	return n, nil
+}
+
+func (t *terminalLine) bytes() []byte {
+	if len(bytes.TrimSpace(t.pending)) > 0 {
+		return t.pending
+	}
+	return t.last
+}
+
+// Nessy emits tool events and assistant messages before the terminal result.
+func finalResponse(stream []byte) (string, error) {
+	stream = bytes.TrimSpace(stream)
+	line := stream[bytes.LastIndexByte(stream, '\n')+1:]
+	var event struct {
+		Type    string
+		Subtype string
+		Result  *string
+		Error   struct{ Message string }
+	}
+	if err := json.Unmarshal(line, &event); err != nil {
+		return "", fmt.Errorf("decode Nessy terminal result: %w", err)
+	}
+	if event.Type != "result" {
+		return "", fmt.Errorf("Nessy stream ended without a result")
+	}
+	if event.Subtype != "success" || event.Result == nil {
+		return "", fmt.Errorf("Nessy result %s: %s", event.Subtype, event.Error.Message)
+	}
+	return *event.Result, nil
 }
 
 func execRun(ctx context.Context, args []string, dir string, env []string, stdin []byte, stdout, stderr io.Writer) error {

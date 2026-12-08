@@ -1,4 +1,4 @@
-package agent
+package executor
 
 import (
 	"io"
@@ -6,22 +6,21 @@ import (
 	"path/filepath"
 )
 
-// StreamCapture owns the lifecycle of stdout.txt and stderr.txt artifact files
-// for a single agent step. It pre-creates both files before provider execution
-// so they exist on disk throughout the step lifetime, enabling both buffered
-// providers (which return bytes in Response.Stdout/Stderr) and streaming
-// providers (which write to the io.Writer fields on Request directly).
+// StreamCapture keeps the step artifacts readable from process start and
+// forwards the bytes written to each file to its optional live observer.
 type StreamCapture struct {
-	stdoutPath string
-	stderrPath string
-	stdout     *os.File
-	stderr     *os.File
+	stdoutPath   string
+	stderrPath   string
+	stdout       *os.File
+	stderr       *os.File
+	stdoutWriter io.Writer
+	stderrWriter io.Writer
 }
 
 // OpenStreamCapture creates stdout.txt and stderr.txt inside stepDir and
 // returns a StreamCapture that owns both file handles. The caller must call
 // Close after execution completes, regardless of whether it errors.
-func OpenStreamCapture(stepDir string) (*StreamCapture, error) {
+func OpenStreamCapture(stepDir string, stdoutObserver, stderrObserver io.Writer) (*StreamCapture, error) {
 	stdoutPath := filepath.Join(stepDir, "stdout.txt")
 	stdout, err := os.OpenFile(stdoutPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
@@ -36,25 +35,23 @@ func OpenStreamCapture(stepDir string) (*StreamCapture, error) {
 	}
 
 	return &StreamCapture{
-		stdoutPath: stdoutPath,
-		stderrPath: stderrPath,
-		stdout:     stdout,
-		stderr:     stderr,
+		stdoutPath:   stdoutPath,
+		stderrPath:   stderrPath,
+		stdout:       stdout,
+		stderr:       stderr,
+		stdoutWriter: captureWriter(stdout, stdoutObserver),
+		stderrWriter: captureWriter(stderr, stderrObserver),
 	}, nil
 }
 
 // StdoutWriter returns a writer backed by the pre-created stdout.txt artifact.
-// Wire this into Request.StdoutWriter so streaming providers can write
-// incrementally during execution.
 func (c *StreamCapture) StdoutWriter() io.Writer {
-	return c.stdout
+	return c.stdoutWriter
 }
 
 // StderrWriter returns a writer backed by the pre-created stderr.txt artifact.
-// Wire this into Request.StderrWriter so streaming providers can write
-// incrementally during execution.
 func (c *StreamCapture) StderrWriter() io.Writer {
-	return c.stderr
+	return c.stderrWriter
 }
 
 // StdoutPath returns the absolute path to stdout.txt.
@@ -73,12 +70,12 @@ func (c *StreamCapture) StderrPath() string {
 // Empty slices are skipped without error.
 func (c *StreamCapture) Write(stdout, stderr []byte) error {
 	if len(stdout) > 0 {
-		if _, err := c.stdout.Write(stdout); err != nil {
+		if _, err := c.stdoutWriter.Write(stdout); err != nil {
 			return err
 		}
 	}
 	if len(stderr) > 0 {
-		if _, err := c.stderr.Write(stderr); err != nil {
+		if _, err := c.stderrWriter.Write(stderr); err != nil {
 			return err
 		}
 	}
@@ -94,4 +91,11 @@ func (c *StreamCapture) Close() error {
 		return stdoutErr
 	}
 	return stderrErr
+}
+
+func captureWriter(file *os.File, observer io.Writer) io.Writer {
+	if observer == nil {
+		return file
+	}
+	return io.MultiWriter(file, observer)
 }

@@ -96,10 +96,7 @@ func (o *ProviderErrorObserver) processLine(line []byte) error {
 	if len(toWrite) == 0 {
 		return nil
 	}
-	if _, err := o.stderr.Write(toWrite); err != nil {
-		return err
-	}
-	_, err := o.stderr.Write([]byte("\n"))
+	_, err := o.stderr.Write(append(append([]byte(nil), toWrite...), '\n'))
 	return err
 }
 

@@ -206,9 +206,10 @@ CLI stream split:
 - `--out auto` keeps `stdout` machine-readable and prints only the run id for both `run` and `resume`.
 - `--out auto` writes live progress rendering to `stderr`.
 - `--out auto` (default) keeps renderer-based `stderr` output (TTY Bubble Tea, non-TTY plain text).
-- `--out jsonl` writes newline-delimited JSON `progress.Event` objects to `stdout` in emission order.
-- `--out jsonl` keeps top-level `step` as the canonical per-step transition payload and omits duplicated `snapshot.active` and `snapshot.steps` on `step_started`, `step_finished`, and `run_finished` events.
-- `--out jsonl` omits repeated agent prompt text from completed `codex`, `claude`, `crush`, and `nessy` step descriptors; the prompt remains available on the matching `step_started` event and in the step artifact files.
+- `--out jsonl` writes one JSON record per line to stdout. Lifecycle records carry the run and step status, the starting step description, and any failure.
+- `step_output` records carry the run ID, step, execution label, stream, and detail. Agent stdout objects retain their native JSON structure. Shell output, stderr, and unstructured provider output use text. Recognized agent actions and stderr lines can include a short summary.
+- Each stream emits complete lines as they arrive. The final partial line is emitted when its executor returns. Lines larger than 16 KiB stream as text fragments with one-based `part`. The final fragment includes the total `parts`. Concatenate the fragments for the same execution label and stream to recover the line.
+- Step values, snapshots, complete prompts and artifact paths remain available in run state and artifacts.
 - `--out jsonl` leaves `stderr` for command errors only.
 - The default CLI renderer uses Bubble Tea only when `stderr` is a TTY. Non-TTY `stderr` falls back to a plain line renderer with the same event order and descriptor data.
 - Both renderers suppress nested control-step scaffolding in the user-facing output. Recursive `call`/`switch`/`for_each` frames nested under another control step are omitted from rendered history, and nested descriptor-less `expr` steps are omitted alongside them.
@@ -420,14 +421,14 @@ Supported fields:
 - `env`: optional map of environment variable names to string values
 
 Behavior:
-- `nessy --auth-type openai --approval-mode auto-edit --allowed-tools run_shell_command` receives the rendered prompt through stdin. This preserves leading dashes and multiline text without option parsing.
+- `nessy --auth-type openai --approval-mode auto-edit --allowed-tools run_shell_command --output-format stream-json` receives the rendered prompt through stdin. This preserves leading dashes and multiline text without option parsing.
 - When `model` is configured, Amata adds `--model <model>`. Otherwise, Nessy uses its configured model.
 - `prompt`, `model`, `cwd`, and `env` use the shared expression/template runtime and agent defaults.
 - `reasoning` is not supported. The step schema rejects it; a value supplied through provider defaults fails with `unsupported_option`.
-- When `response.schema` targets `value`, Amata appends JSON instructions to the prompt and parses stdout with the shared structured-output parser.
+- When `response.schema` targets `value`, Amata appends JSON instructions to the prompt and parses the terminal Nessy result with the shared structured-output parser.
 - Structured-output recovery starts a fresh Nessy process with the recovery prompt.
-- Without `response.schema`, the step value is the stdout transcript.
-- Stdout and stderr stream to step artifacts. Amata also saves the rendered prompt, transcript, and provider metadata.
+- Without `response.schema`, the step value is the text of the terminal Nessy result.
+- The native event stream and stderr are saved in the stdout and stderr artifacts. Amata also saves the rendered prompt, transcript, and provider metadata.
 
 ### `git.inspect`
 
