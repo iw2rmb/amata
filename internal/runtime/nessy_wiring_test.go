@@ -83,10 +83,10 @@ flows:
 	if err := json.Unmarshal(data, &invocation); err != nil {
 		t.Fatal(err)
 	}
-	if len(invocation.Args) != 8 || invocation.Args[7] == "" {
+	if len(invocation.Args) != 10 || invocation.Args[7] == "" {
 		t.Fatalf("session args = %q", invocation.Args)
 	}
-	wantArgs := []string{"--auth-type", "openai", "--chat-recording", "true", "--approval-mode", "auto-edit", "--session-id", invocation.Args[7]}
+	wantArgs := []string{"--auth-type", "openai", "--chat-recording", "true", "--approval-mode", "auto-edit", "--session-id", invocation.Args[7], "--allowed-tools", "run_shell_command"}
 	if !reflect.DeepEqual(invocation.Args, wantArgs) || invocation.Env != "from-defaults" || invocation.Stdin != "--fix the 'feature'" {
 		t.Fatalf("invocation = %#v", invocation)
 	}

@@ -46,7 +46,7 @@ func TestProviderInvokesNessyAndCapturesOutput(t *testing.T) {
 				request.Structured = &agent.StructuredOutput{JSON: `{"type":"object","properties":{"approved":{"type":"boolean"}}}`}
 				wantPrompt = agent.StructuredPrompt(wantPrompt, request.Structured.JSON)
 			}
-			wantArgs := []string{"--auth-type", "openai", "--chat-recording", "true", "--approval-mode", "auto-edit"}
+			wantArgs := []string{"--auth-type", "openai", "--chat-recording", "true", "--approval-mode", "auto-edit", "--allowed-tools", "run_shell_command"}
 			if tt.model != "" {
 				wantArgs = append(wantArgs, "--model", tt.model)
 			}

@@ -420,7 +420,7 @@ Supported fields:
 - `env`: optional map of environment variable names to string values
 
 Behavior:
-- `nessy --auth-type openai --approval-mode auto-edit` receives the rendered prompt through stdin. This preserves leading dashes and multiline text without option parsing.
+- `nessy --auth-type openai --approval-mode auto-edit --allowed-tools run_shell_command` receives the rendered prompt through stdin. This preserves leading dashes and multiline text without option parsing.
 - When `model` is configured, Amata adds `--model <model>`. Otherwise, Nessy uses its configured model.
 - `prompt`, `model`, `cwd`, and `env` use the shared expression/template runtime and agent defaults.
 - `reasoning` is not supported. The step schema rejects it; a value supplied through provider defaults fails with `unsupported_option`.

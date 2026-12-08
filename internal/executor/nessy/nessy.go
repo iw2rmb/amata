@@ -53,6 +53,7 @@ func (p provider) Execute(ctx context.Context, request agent.Request) (agent.Res
 		sessionID = fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 		args = append(args, "--session-id", sessionID)
 	}
+	args = append(args, "--allowed-tools", "run_shell_command")
 	if request.Model != "" {
 		args = append(args, "--model", request.Model)
 	}
